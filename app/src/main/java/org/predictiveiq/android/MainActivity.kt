@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.ViewGroup
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -32,6 +34,13 @@ class MainActivity : Activity() {
     private lateinit var pauseButton: Button
     private lateinit var stopButton: Button
     private var mediaReady = false
+    private lateinit var tvSurface: SurfaceView
+    private lateinit var tvStopButton: Button
+    private var receiver: AtscIqFileReceiver? = null
+    private var tvPlayback: AtscTvPlayback? = null
+    private var tvSurfaceReady = false
+    private var pendingIq: Pair<Uri, String>? = null
+    private val tvStarting = AtomicBoolean(false)
 
     companion object {
         private const val PICK_FILE = 4102
@@ -50,6 +59,28 @@ class MainActivity : Activity() {
             textSize = 16f
             text = "یک فایل انتخاب کنید؛ پردازش سازگار به‌صورت خودکار آغاز می‌شود."
             setPadding(0, 16, 0, 16)
+        }
+
+        tvSurface = SurfaceView(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (240 * resources.displayMetrics.density).toInt()
+            )
+            holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    tvSurfaceReady = true
+                    tvPlayback?.setSurface(holder.surface)
+                    pendingIq?.let { startTvReceiver(it.first, it.second) }
+                }
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                    tvPlayback?.setSurface(holder.surface)
+                }
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    tvSurfaceReady = false
+                    tvPlayback?.setSurface(null)
+                }
+            })
         }
 
         val chooseButton = Button(this).apply {
@@ -117,6 +148,21 @@ class MainActivity : Activity() {
             }
         }
 
+        tvStopButton = Button(this).apply {
+            text = "توقف گیرندهٔ I/Q"
+            isEnabled = false
+            setOnClickListener {
+                tvPlayback?.stop()
+                tvPlayback = null
+                receiver?.stop()
+                receiver = null
+                pendingIq = null
+                tvStarting.set(false)
+                status.text = "گیرنده متوقف شد؛ فایل اصلی دست‌نخورده باقی ماند."
+                isEnabled = false
+            }
+        }
+
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(playButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -131,6 +177,8 @@ class MainActivity : Activity() {
             addView(status)
             addView(videoView)
             addView(controls)
+            addView(tvSurface)
+            addView(tvStopButton)
         }
         setContentView(ScrollView(this).apply { addView(content) })
     }
@@ -168,6 +216,18 @@ class MainActivity : Activity() {
             mime?.startsWith("video/") == true ||
             extension in mediaExtensions
 
+        if (extension in cs8Extensions) {
+            if (processing.get() || tvStarting.get()) {
+                status.text = "پردازش یا گیرندهٔ قبلی هنوز فعال است."
+                return
+            }
+            pendingIq = uri to name
+            status.text = "فایل CS8 واقعی انتخاب شد؛ گیرندهٔ ATSC 1.0 آماده‌سازی می‌شود..."
+            if (tvSurfaceReady) startTvReceiver(uri, name)
+            else status.text = "فایل CS8 انتخاب شد؛ منتظر آماده‌شدن صفحهٔ تلویزیون هستیم..."
+            return
+        }
+
         if (isMedia) {
             if (processing.get()) {
                 status.text = "پردازش فایل قبلی هنوز تمام نشده است."
@@ -188,6 +248,52 @@ class MainActivity : Activity() {
             executor.execute { processIqFile(uri, name, extension) }
         } else {
             status.text = "پردازش فایل قبلی هنوز تمام نشده است."
+        }
+    }
+
+
+    private fun startTvReceiver(uri: Uri, name: String) {
+        if (!tvSurfaceReady || !tvStarting.compareAndSet(false, true)) return
+        pendingIq = null
+        mediaReady = false
+        setControlsEnabled(false)
+        tvStopButton.isEnabled = true
+        status.text = "در حال راه‌اندازی گیرندهٔ واقعی ATSC 1.0 از فایل CS8..."
+        executor.execute {
+            try {
+                val rx = AtscIqFileReceiver(this)
+                val message = rx.startKmebSample(uri, name)
+                receiver = rx
+                val player = AtscTvPlayback { stats ->
+                    runOnUiThread {
+                        status.text = "تلویزیون ATSC 1.0\nوضعیت: ${stats.state}\nتصویر: ${stats.videoCodec} ${stats.width}×${stats.height}\nصدا: ${stats.audioCodec}\nفریم نمایش‌داده‌شده: ${stats.shown}\nفریم ازدست‌رفته: ${stats.dropped}\nخطاهای continuity: ${stats.ccErrors}\n\nورودی اصلی حفظ شده است؛ فایل ضبط‌شده به‌صورت حلقه‌ای خوانده می‌شود."
+                    }
+                }
+                tvPlayback = player
+                var startedMessage = ""
+                for (attempt in 0 until 30) {
+                    if (!tvSurfaceReady) break
+                    startedMessage = player.startDefaultService(tvSurface.holder.surface)
+                    if (startedMessage.startsWith("Selected ")) break
+                    Thread.sleep(500)
+                }
+                runOnUiThread {
+                    if (startedMessage.startsWith("Selected ")) {
+                        status.text = "$message\n$startedMessage"
+                    } else {
+                        status.text = "$message\n$startedMessage\nسرویس قابل‌پخش پیدا نشد؛ ممکن است ضبط کوتاه باشد یا قفل ATSC برقرار نشده باشد."
+                    }
+                }
+            } catch (t: Throwable) {
+                receiver?.stop()
+                receiver = null
+                runOnUiThread {
+                    tvStopButton.isEnabled = false
+                    status.text = "راه‌اندازی تلویزیون ناموفق بود: ${t.message}"
+                }
+            } finally {
+                tvStarting.set(false)
+            }
         }
     }
 
@@ -328,6 +434,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         processing.set(false)
         executor.shutdownNow()
+        tvPlayback?.stop()
+        receiver?.stop()
         videoView.stopPlayback()
         super.onDestroy()
     }
