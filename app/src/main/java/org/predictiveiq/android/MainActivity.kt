@@ -38,7 +38,7 @@ class MainActivity : Activity() {
     private lateinit var tvStopButton: Button
     private var receiver: AtscIqFileReceiver? = null
     private var tvPlayback: AtscTvPlayback? = null
-    private var tvSurfaceReady = false
+    @Volatile private var tvSurfaceReady = false
     private var pendingIq: Pair<Uri, String>? = null
     private val tvStarting = AtomicBoolean(false)
 
@@ -211,16 +211,22 @@ class MainActivity : Activity() {
     }
 
     private fun handleSelectedFile(uri: Uri, name: String, mime: String?) {
+        // Never start a second source while an ATSC receiver/player is active or starting.
+        // The user must explicitly stop the current receiver before choosing another file.
+        if (receiver != null || tvPlayback != null || tvStarting.get() || pendingIq != null) {
+            status.text = "گیرندهٔ قبلی فعال یا در حال راه‌اندازی است؛ ابتدا «توقف گیرندهٔ I/Q» را بزنید."
+            return
+        }
+        if (processing.get()) {
+            status.text = "پردازش فایل قبلی هنوز تمام نشده است."
+            return
+        }
         val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val isMedia = mime?.startsWith("audio/") == true ||
             mime?.startsWith("video/") == true ||
             extension in mediaExtensions
 
         if (extension in cs8Extensions) {
-            if (processing.get() || tvStarting.get()) {
-                status.text = "پردازش یا گیرندهٔ قبلی هنوز فعال است."
-                return
-            }
             pendingIq = uri to name
             status.text = "فایل CS8 واقعی انتخاب شد؛ گیرندهٔ ATSC 1.0 آماده‌سازی می‌شود..."
             if (tvSurfaceReady) startTvReceiver(uri, name)
@@ -229,10 +235,6 @@ class MainActivity : Activity() {
         }
 
         if (isMedia) {
-            if (processing.get()) {
-                status.text = "پردازش فایل قبلی هنوز تمام نشده است."
-                return
-            }
             mediaReady = false
             setControlsEnabled(false)
             videoView.setVideoURI(uri)
@@ -257,7 +259,7 @@ class MainActivity : Activity() {
         pendingIq = null
         mediaReady = false
         setControlsEnabled(false)
-        tvStopButton.isEnabled = true
+        tvStopButton.isEnabled = false
         status.text = "در حال راه‌اندازی گیرندهٔ واقعی ATSC 1.0 از فایل CS8..."
         executor.execute {
             try {
@@ -278,13 +280,16 @@ class MainActivity : Activity() {
                     Thread.sleep(500)
                 }
                 runOnUiThread {
+                    tvStopButton.isEnabled = receiver != null
                     if (startedMessage.startsWith("Selected ")) {
                         status.text = "$message\n$startedMessage"
                     } else {
-                        status.text = "$message\n$startedMessage\nسرویس قابل‌پخش پیدا نشد؛ ممکن است ضبط کوتاه باشد یا قفل ATSC برقرار نشده باشد."
+                        status.text = "$message\n$startedMessage\nسرویس قابل‌پخش پیدا نشد؛ ممکن است ضبط کوتاه باشد یا قفل ATSC برقرار نشده باشد. گیرنده برای توقف دستی فعال مانده است."
                     }
                 }
             } catch (t: Throwable) {
+                tvPlayback?.stop()
+                tvPlayback = null
                 receiver?.stop()
                 receiver = null
                 runOnUiThread {
