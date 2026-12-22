@@ -2,18 +2,17 @@ package org.predictiveiq.android
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import io.github.adswill.onair.OnAirNative
 import io.github.adswill.onair.tv.TvNative
-import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * ATSC 1.0 file-source adapter for the OnAir-SDR native receiver.
  *
- * The source file is copied into app-private cache because nativeStart expects
- * a filesystem path. The user's selected original is never modified or deleted.
- * OnAir's file source loops the recorded capture; it is not a live RF source.
+ * Passes Android's already-open file descriptor to native code through
+ * /proc/self/fd/N. No second copy is made, and the selected original is never
+ * modified or deleted. OnAir loops the recorded capture; it is not live RF.
  */
 class AtscIqFileReceiver(private val context: Context) {
     data class Config(
@@ -29,7 +28,7 @@ class AtscIqFileReceiver(private val context: Context) {
     }
 
     private val started = AtomicBoolean(false)
-    private var stagedFile: File? = null
+    private var sourceFd: ParcelFileDescriptor? = null
 
     /** Verified settings for the 203.8 MB KMEB ATSC sample in the OnAir sample library. */
     @Synchronized
@@ -46,56 +45,50 @@ class AtscIqFileReceiver(private val context: Context) {
             "این مسیر فعلاً فقط فایل واقعی CS8 (I,Q signed 8-bit) را می‌پذیرد."
         }
 
-        val stagedDir = File(context.cacheDir, "atsc-iq").apply { mkdirs() }
-        val staged = File(stagedDir, "capture.cs8")
-        val copied = context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(staged).use { output ->
-                val buffer = ByteArray(1024 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    total += n
-                    require(total <= config.maxBytes) { "فایل باید کمتر از یک گیگابایت باشد." }
-                    output.write(buffer, 0, n)
-                }
-                total
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("فایل انتخاب‌شده قابل بازکردن نیست.")
+        try {
+            val size = pfd.statSize
+            require(size > 0L && size <= config.maxBytes) {
+                "اندازهٔ فایل باید مشخص و کمتر از یک گیگابایت باشد."
             }
-        } ?: throw IllegalStateException("فایل انتخاب‌شده قابل خواندن نیست.")
+            require(size % 2L == 0L) { "فایل CS8 باید شامل جفت‌بایت‌های کامل I و Q باشد." }
 
-        require(copied > 0L && copied % 2L == 0L) {
-            "فایل CS8 باید شامل جفت‌بایت‌های کامل I و Q باشد."
+            if (!OnAirNative.nativeInit(context.filesDir.absolutePath)) {
+                throw IllegalStateException("راه‌اندازی موتور OnAir ناموفق بود.")
+            }
+
+            // OnAir family 1 maps to engine standard 3 (ATSC 1.0 / 8-VSB).
+            val mode = OnAirNative.nativeSetMode(1, "")
+            require(mode.isNotBlank()) { "تنظیم حالت ATSC 1.0 پذیرفته نشد." }
+
+            // JNI explicitly supports /proc/self/fd/N for Android's picked-file descriptors.
+            val nativePath = "/proc/self/fd/${pfd.fd}"
+            val error = OnAirNative.nativeStart(
+                OnAirNative.SRC_FILE,
+                "",
+                0,
+                nativePath,
+                OnAirNative.FORMAT_CS8,
+                config.sampleRateHz,
+                config.centerFrequencyHz,
+                8_000_000.0,
+                0.0,
+                false,
+                false,
+                "",
+            )
+            require(error.isBlank() && OnAirNative.nativeRunning()) {
+                error.ifBlank { "موتور گیرنده شروع نشد." }
+            }
+
+            sourceFd = pfd
+            started.set(true)
+            return "ATSC 1.0 started; the original file is being read directly without copying."
+        } catch (failure: Throwable) {
+            try { pfd.close() } catch (_: Exception) {}
+            throw failure
         }
-
-        if (!OnAirNative.nativeInit(context.filesDir.absolutePath)) {
-            throw IllegalStateException("راه‌اندازی موتور OnAir ناموفق بود.")
-        }
-
-        // OnAir family 1 maps to engine standard 3 (ATSC 1.0 / 8-VSB).
-        val mode = OnAirNative.nativeSetMode(1, "")
-        require(mode.isNotBlank()) { "تنظیم حالت ATSC 1.0 پذیرفته نشد." }
-
-        val error = OnAirNative.nativeStart(
-            OnAirNative.SRC_FILE,
-            "",
-            0,
-            staged.absolutePath,
-            OnAirNative.FORMAT_CS8,
-            config.sampleRateHz,
-            config.centerFrequencyHz,
-            8_000_000.0,
-            0.0,
-            false,
-            false,
-            "",
-        )
-        require(error.isBlank() && OnAirNative.nativeRunning()) {
-            error.ifBlank { "موتور گیرنده شروع نشد." }
-        }
-
-        stagedFile = staged
-        started.set(true)
-        return "ATSC 1.0 started; file source is looping the recorded IQ capture."
     }
 
     fun servicesJson(): String {
@@ -118,7 +111,7 @@ class AtscIqFileReceiver(private val context: Context) {
     fun stop() {
         if (OnAirNative.loaded && OnAirNative.nativeRunning()) OnAirNative.nativeStop()
         started.set(false)
-        stagedFile?.delete()
-        stagedFile = null
+        try { sourceFd?.close() } catch (_: Exception) {}
+        sourceFd = null
     }
 }
