@@ -1,46 +1,28 @@
 # Predictive-IQ-Android
 
-Android application for an experimental closed-loop I/Q prediction and playback pipeline.
+Experimental Android application for block-based complex I/Q prediction with conservative quality gating.
 
-## Intended pipeline
+## Supported input formats
 
-```
-I/Q source (file or stream)
-        |
-        v
-Complex I/Q block reader
-        |
-        v
-Adaptive predictor / matched-filter stage
-        |
-        +----> Predicted I/Q block store
-        |                 |
-        v                 v
-Feedback controller <--- Output / decoder telemetry
-        |
-        +----> Update predictor for the next block
-```
+- **CS8**: interleaved signed 8-bit integer samples, I then Q. Each complex sample is 2 bytes. Values are normalized by 128 before prediction.
+- **CF32_LE**: interleaved little-endian float32 samples, I then Q. Each complex sample is 8 bytes.
 
-The loop is designed to continue until the user presses Stop. It keeps source samples, predicted samples, and reconstructed output separate. Each output block records whether it came from the source or the predictor.
+The extension must identify the format: `.cs8`, `.iq8`, `.s8` for CS8; `.cf32`, `.cf32le`, `.cfile`, `.complex`, or `.iq` for CF32_LE. Headerless raw IQ does not contain its own sample-rate, center-frequency, bandwidth, or modulation metadata; those values must be known separately.
 
-## Current implementation scope
+## Processing and validation
 
-- Android file picker for selecting a complex-float I/Q file (CF32_LE: float32 I followed by float32 Q).
-- Streaming block reader; it does not load the entire file into memory.
-- Complex adaptive predictor with a normalized LMS update.
-- Separate predicted-I/Q output file.
-- Start / stop controls and live counters.
+- Reads input incrementally in bounded blocks; it does not load the complete capture into memory.
+- Uses a causal complex NLMS predictor.
+- Evaluates each block using normalized mean-square error, real-vector correlation, finite-value checks, and output/source power ratio.
+- A block is written from the predictor only when it passes the configured gate. Otherwise, the original block is written unchanged.
+- The selected source document is read-only. Prediction output is saved separately under the app's private `files/predicted-iq` directory as CF32_LE.
 
-## Receiver status
+## Important limits
 
-This version implements the I/Q prediction loop and file pipeline. DVB-S/S2 carrier/timing recovery, demodulation, FEC decoding and MPEG-TS extraction are not yet integrated, so television playback is not claimed yet. The predictor estimates samples from learned history; it cannot guarantee valid future programme content after the source ends.
+This quality gate measures similarity to the observed source block. It is not proof of improved demodulation, lower bit-error rate, valid ATSC/DVB framing, or recoverable future programme content. The predictor cannot recreate unknown future samples once the RF source is absent.
 
-CF32_LE is headerless: each complex sample is 8 bytes (4-byte little-endian float I, then 4-byte little-endian float Q).
+ATSC 1.0 8-VSB demodulation, equalization, trellis/Viterbi decoding, Reed-Solomon processing, MPEG transport-stream extraction, and audio/video playback from decoded I/Q are **not implemented**. ATSC 3.0 and DVB-S/S2 are also not implemented. Direct playback controls apply only when the user selects an ordinary supported media file.
 
 ## Build
 
-Open with Android Studio or use the included GitHub Actions workflow. CI builds a debug APK for Android SDK 35.
-
-## License
-
-Apache-2.0
+GitHub Actions builds a debug APK using the repository workflow and Android SDK 35.
