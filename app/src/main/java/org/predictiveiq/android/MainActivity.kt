@@ -257,7 +257,9 @@ class MainActivity : Activity() {
                             diagnostics.add(source, isCs8)
                             val predicted = predictor.trainAndPredict(source)
                             val validation = IqQualityValidator.evaluate(source, predicted)
-                            val selectedOutput = if (validation.accepted) predicted else source
+                            // Prediction quality is diagnostic only. Never replace valid observed RF samples:
+                            // even a low-NMSE estimate can erase modulation details needed by the ATSC decoder.
+                            val selectedOutput = source
                             if (validation.accepted) acceptedBlocks++ else rejectedBlocks++
                             var blockError = 0.0
                             var i = 0
@@ -282,7 +284,7 @@ class MainActivity : Activity() {
                                 val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
                                 val d = diagnostics.report()
                                 runOnUiThread {
-                                    status.text = "پردازش خودکار در حال انجام است\nفایل: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nبلوک پذیرفته‌شده: $acceptedBlocks\nبلوک ردشده: $rejectedBlocks\n\n" + formatDiagnostics(d)
+                                    status.text = "پردازش خودکار در حال انجام است\nفایل: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nبلوک با شباهت پیش‌بینی کافی (صرفاً آماری): $acceptedBlocks\nبلوک با شباهت ناکافی: $rejectedBlocks\n\n" + formatDiagnostics(d)
                                 }
                             }
                         }
@@ -295,7 +297,7 @@ class MainActivity : Activity() {
             val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
             val diagnosticReport = diagnostics.report()
             runOnUiThread {
-                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\n" + formatDiagnostics(diagnosticReport) + "\n\nبلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. گزارش سیگنال به‌تنهایی رمزگشایی تلویزیونی نیست؛ رمزگشایی ATSC/DVB هنوز پیاده‌سازی نشده است."
+                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\n" + formatDiagnostics(diagnosticReport) + "\n\nخروجی شامل نمونه‌های واقعی ورودی است؛ پیش‌بینی فقط برای ارزیابی آماری استفاده شد و هیچ نمونهٔ دریافتی را جایگزین نکرد. گزارش سیگنال به‌تنهایی رمزگشایی تلویزیونی نیست؛ رمزگشایی ATSC/DVB هنوز پیاده‌سازی نشده است."
             }
         } catch (t: Throwable) {
             outputFile?.delete()
