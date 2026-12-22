@@ -31,6 +31,11 @@ class AtscIqFileReceiver(private val context: Context) {
     private val started = AtomicBoolean(false)
     private var stagedFile: File? = null
 
+    /** Verified settings for the 203.8 MB KMEB ATSC sample in the OnAir sample library. */
+    @Synchronized
+    fun startKmebSample(uri: Uri, displayName: String): String =
+        start(uri, displayName, Config(sampleRateHz = 10_000_000.0, centerFrequencyHz = 605_000_000.0))
+
     @Synchronized
     fun start(uri: Uri, displayName: String, config: Config): String {
         check(OnAirNative.loaded) { "کتابخانهٔ گیرندهٔ ARM64 در APK موجود نیست." }
