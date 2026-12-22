@@ -194,6 +194,8 @@ class MainActivity : Activity() {
         var blocks = 0L
         var samples = 0L
         var squaredError = 0.0
+        var acceptedBlocks = 0L
+        var rejectedBlocks = 0L
         val predictor = IqPredictor()
         var outputFile: File? = null
         try {
@@ -241,6 +243,9 @@ class MainActivity : Activity() {
                             }
 
                             val predicted = predictor.trainAndPredict(source)
+                            val validation = IqQualityValidator.evaluate(source, predicted)
+                            val selectedOutput = if (validation.accepted) predicted else source
+                            if (validation.accepted) acceptedBlocks++ else rejectedBlocks++
                             var blockError = 0.0
                             var i = 0
                             while (i < source.size) {
@@ -254,8 +259,8 @@ class MainActivity : Activity() {
                             val blockMse = blockError / source.size.coerceAtLeast(2).toDouble()
                             predictor.setFeedback((1.0 / (1.0 + sqrt(blockMse))).toFloat())
 
-                            val out = ByteBuffer.allocate(predicted.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                            predicted.forEach { out.putFloat(it) }
+                            val out = ByteBuffer.allocate(selectedOutput.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+                            selectedOutput.forEach { out.putFloat(it) }
                             output.write(out.array())
 
                             samples += source.size / 2
@@ -263,7 +268,7 @@ class MainActivity : Activity() {
                             if (blocks % 20L == 0L) {
                                 val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
                                 runOnUiThread {
-                                    status.text = "پردازش خودکار در حال انجام است\nفایل: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}"
+                                    status.text = "پردازش خودکار در حال انجام است\nفایل: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nبلوک پذیرفته‌شده: $acceptedBlocks\nبلوک ردشده: $rejectedBlocks"
                                 }
                             }
                         }
@@ -275,7 +280,7 @@ class MainActivity : Activity() {
             val finalOutput = outputFile
             val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
             runOnUiThread {
-                status.text = "پردازش خودکار تمام شد.\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nاین خروجی I/Q است، نه فایل صوتی/تصویری؛ برای پخش آن باید زنجیرهٔ دمودولاسیون و رمزگشایی DVB تکمیل شود."
+                status.text = "پردازش خودکار تمام شد.\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nخروجی CF32_LE اعتبارسنجی‌شده است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. دمودولاسیون و رمزگشایی ATSC/DVB هنوز در این نسخه پیاده‌سازی نشده است."
             }
         } catch (t: Throwable) {
             outputFile?.delete()
