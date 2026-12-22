@@ -1,13 +1,31 @@
 #!/usr/bin/env python3
-"""Keep Linux host development headers behind the Android NDK sysroot.
-
-OnAir's Android build uses host FFmpeg/libusb/HackRF headers for declarations only.
-Debian pkg-config adds /usr/include/x86_64-linux-gnu as an ordinary -I path,
-which can shadow NDK system headers (notably sys/cdefs.h) during cross-compilation.
-"""
+"""Stage host-only third-party headers without exposing host libc headers to Android Clang."""
 from pathlib import Path
+import shutil
 
-cmake = Path(".onair-src/CMakeLists.txt")
+repo = Path(".onair-src")
+header_root = repo / "android" / "native" / "host-headers"
+header_root.mkdir(parents=True, exist_ok=True)
+
+# Copy only library header trees. Never add /usr/include itself to the Android
+# compiler's include search path: that directory contains glibc headers.
+header_names = (
+    "libavcodec", "libavformat", "libavutil", "libswscale", "libswresample",
+    "libavdevice", "libhackrf", "libusb-1.0",
+)
+roots = (Path("/usr/include"), Path("/usr/include/x86_64-linux-gnu"))
+for name in header_names:
+    destination = header_root / name
+    found = False
+    for root in roots:
+        source_dir = root / name
+        if source_dir.is_dir():
+            shutil.copytree(source_dir, destination, dirs_exist_ok=True)
+            found = True
+    if not found:
+        raise SystemExit(f"Required host development headers not found: {name}")
+
+cmake = repo / "CMakeLists.txt"
 source = cmake.read_text()
 old = """target_include_directories(dect2core PUBLIC ${HACKRF_INCLUDE_DIRS})
 if(NOT ANDROID AND NOT IOS)
@@ -24,13 +42,8 @@ else()
 endif()
 """
 new = """if(ANDROID)
-  # These are host-only headers. Search them only after the NDK sysroot so that
-  # host glibc headers can never override Android's libc headers.
-  foreach(_host_inc IN LISTS HACKRF_INCLUDE_DIRS LIBUSB_INCLUDE_DIRS FFMPEG_INCLUDE_DIRS)
-    if(_host_inc)
-      target_compile_options(dect2core PRIVATE "-idirafter" "${_host_inc}")
-    endif()
-  endforeach()
+  # Only the staged library headers are visible; host glibc headers stay out of the NDK search path.
+  target_include_directories(dect2core PRIVATE "${ONAIR_ROOT}/android/native/host-headers")
 else()
   target_include_directories(dect2core PUBLIC ${HACKRF_INCLUDE_DIRS})
   target_include_directories(dect2core PRIVATE ${LIBUSB_INCLUDE_DIRS})
@@ -45,4 +58,4 @@ endif()
 if old not in source:
     raise SystemExit("Expected OnAir CMake include block not found; refusing to patch an unknown upstream layout.")
 cmake.write_text(source.replace(old, new, 1))
-print("Patched Android host-header search order: NDK sysroot remains first.")
+print("Staged third-party headers and isolated Android compilation from host libc headers.")
