@@ -295,7 +295,7 @@ class MainActivity : Activity() {
             val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
             val diagnosticReport = diagnostics.report()
             runOnUiThread {
-                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nخروجی CF32_LE اعتبارسنجی‌شده است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. " + formatDiagnostics(diagnosticReport) + "\n\nخروجی CF32_LE است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. این گزارش جایگزین دمودولاسیون نیست؛ رمزگشایی ATSC/DVB هنوز پیاده‌سازی نشده است."
+                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\n" + formatDiagnostics(diagnosticReport) + "\n\nبلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. گزارش سیگنال به‌تنهایی رمزگشایی تلویزیونی نیست؛ رمزگشایی ATSC/DVB هنوز پیاده‌سازی نشده است."
             }
         } catch (t: Throwable) {
             outputFile?.delete()
@@ -307,13 +307,13 @@ class MainActivity : Activity() {
 
 
     private fun formatDiagnostics(d: IqSignalDiagnostics.Report): String {
-        return "گزارش سیگنال I/Q\\n" +
-            "DC مؤلفه I: ${"%.5f".format(Locale.US, d.dcI)}\\n" +
-            "DC مؤلفه Q: ${"%.5f".format(Locale.US, d.dcQ)}\\n" +
-            "RMS: ${"%.5f".format(Locale.US, d.rms)}\\n" +
-            "Peak: ${"%.5f".format(Locale.US, d.peak)}\\n" +
-            "نسبت توان Q/I: ${"%.4f".format(Locale.US, d.iqPowerRatio)}\\n" +
-            "همبستگی I/Q: ${"%.4f".format(Locale.US, d.iqCorrelation)}\\n" +
+        return "گزارش سیگنال I/Q\n" +
+            "DC مؤلفه I: ${"%.5f".format(Locale.US, d.dcI)}\n" +
+            "DC مؤلفه Q: ${"%.5f".format(Locale.US, d.dcQ)}\n" +
+            "RMS: ${"%.5f".format(Locale.US, d.rms)}\n" +
+            "Peak: ${"%.5f".format(Locale.US, d.peak)}\n" +
+            "نسبت توان Q/I: ${"%.4f".format(Locale.US, d.iqPowerRatio)}\n" +
+            "همبستگی I/Q: ${"%.4f".format(Locale.US, d.iqCorrelation)}\n" +
             "نمونه‌های نزدیک اشباع: ${d.clippedSamples}"
     }
 
