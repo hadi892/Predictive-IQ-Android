@@ -43,6 +43,28 @@ jobs:
           name: predictive-iq-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
+  kotlin-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Compile Kotlin app without native library
+        run: gradle --no-daemon assembleDebug
+
   native-arm64:
     runs-on: ubuntu-24.04
     steps:
