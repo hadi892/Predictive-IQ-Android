@@ -43,7 +43,10 @@ endif()
 """
 new = """if(ANDROID)
   # Only the staged library headers are visible; host glibc headers stay out of the NDK search path.
-  target_include_directories(dect2core PRIVATE "${ONAIR_ROOT}/android/native/host-headers")
+  target_include_directories(dect2core PRIVATE
+    "${ONAIR_ROOT}/android/native/host-headers"
+    "${ONAIR_ROOT}/android/native/host-headers/libusb-1.0"
+  )
 else()
   target_include_directories(dect2core PUBLIC ${HACKRF_INCLUDE_DIRS})
   target_include_directories(dect2core PRIVATE ${LIBUSB_INCLUDE_DIRS})
