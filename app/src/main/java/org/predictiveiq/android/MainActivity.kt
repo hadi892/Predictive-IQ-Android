@@ -215,8 +215,8 @@ class MainActivity : Activity() {
                 )
             }
 
-            val outputDir = File(filesDir, "predicted-iq").apply { mkdirs() }
-            outputFile = File(outputDir, "predicted_iq_${System.currentTimeMillis()}.cf32")
+            val outputDir = File(filesDir, "processed-iq").apply { mkdirs() }
+            outputFile = File(outputDir, "processed_iq_${System.currentTimeMillis()}.cf32")
 
             val raw = contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("امکان خواندن فایل انتخاب‌شده وجود ندارد.")
@@ -297,7 +297,7 @@ class MainActivity : Activity() {
             val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
             val diagnosticReport = diagnostics.report()
             runOnUiThread {
-                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\n" + formatDiagnostics(diagnosticReport) + "\n\nخروجی شامل نمونه‌های واقعی ورودی است؛ پیش‌بینی فقط برای ارزیابی آماری استفاده شد و هیچ نمونهٔ دریافتی را جایگزین نکرد. گزارش سیگنال به‌تنهایی رمزگشایی تلویزیونی نیست؛ رمزگشایی ATSC/DVB هنوز پیاده‌سازی نشده است."
+                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی I/Q پردازش‌شده (نمونه‌های اصلی): ${finalOutput?.absolutePath}\n\n" + formatDiagnostics(diagnosticReport) + "\n\nخروجی شامل نمونه‌های واقعی ورودی است؛ پیش‌بینی فقط برای ارزیابی آماری استفاده شد و هیچ نمونهٔ دریافتی را جایگزین نکرد. گزارش سیگنال به‌تنهایی رمزگشایی تلویزیونی نیست؛ رمزگشایی ATSC/DVB هنوز پیاده‌سازی نشده است."
             }
         } catch (t: Throwable) {
             outputFile?.delete()
