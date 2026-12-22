@@ -33,3 +33,50 @@ jobs:
         with:
           name: predictive-iq-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+  native-arm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out pinned OnAir receiver source
+        uses: actions/checkout@v4
+        with:
+          repository: adswill/OnAir-SDR
+          ref: 6caecc4059333c7eb3ee02781506b07b1ef867be
+          path: .onair-src
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential make pkg-config python3 libhackrf-dev libusb-1.0-0-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+      - name: Set up Android SDK, NDK and CMake
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.31.5'
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Rust stable with Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build OnAir native receiver for ARM64
+        env:
+          ONAIR_SRC: ${{ github.workspace }}/.onair-src
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+          JOBS: '2'
+        run: bash .onair-src/android/tools/build_native.sh
+      - name: Verify native library architecture
+        run: |
+          test -s .onair-src/android/app/src/main/jniLibs/arm64-v8a/libonair.so
+          file .onair-src/android/app/src/main/jniLibs/arm64-v8a/libonair.so
+          llvm-readelf -h .onair-src/android/app/src/main/jniLibs/arm64-v8a/libonair.so | grep -E 'Machine:.*AArch64'
+      - name: Upload ARM64 native receiver
+        uses: actions/upload-artifact@v4
+        with:
+          name: onair-native-arm64
+          path: .onair-src/android/app/src/main/jniLibs/arm64-v8a/libonair.so
+          if-no-files-found: error
+          retention-days: 14
