@@ -62,3 +62,23 @@ if old not in source:
     raise SystemExit("Expected OnAir CMake include block not found; refusing to patch an unknown upstream layout.")
 cmake.write_text(source.replace(old, new, 1))
 print("Staged third-party headers and isolated Android compilation from host libc headers.")
+
+# The pinned OnAir Android stub list predates one libusb call introduced by
+# the Icom source. Keep USB hardware disabled in this build, but provide the
+# missing ABI-compatible failure stub so the shared library can link.
+stubs = repo / "android" / "native" / "src" / "stubs_ext.c"
+stub_source = stubs.read_text()
+needle = "KEEP long libusb_submit_transfer(void) { return -1; }\n#endif"
+replacement = """KEEP long libusb_submit_transfer(void) { return -1; }
+KEEP int libusb_bulk_transfer(void *dev_handle, unsigned char endpoint,
+                              unsigned char *data, int length,
+                              int *actual_length, unsigned int timeout) {
+    (void)dev_handle; (void)endpoint; (void)data; (void)length;
+    (void)actual_length; (void)timeout;
+    return -12; /* LIBUSB_ERROR_NOT_SUPPORTED: no USB radio backend in this build. */
+}
+#endif"""
+if "libusb_bulk_transfer(" not in stub_source:
+    if needle not in stub_source:
+        raise SystemExit("Expected libusb stub insertion point not found; refusing to patch unknown upstream source.")
+    stubs.write_text(stub_source.replace(needle, replacement, 1))
