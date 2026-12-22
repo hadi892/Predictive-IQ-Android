@@ -23,7 +23,7 @@ receiver.feed(complexFloatSamples, sampleCount);
 receiver.flush();
 ```
 
-The actual header also provides `telemetry(AtscTelemetry& out, uint64_t lastSeq)`, `detectLevel()`, `rateOk()`, `flush()`, `setBlocking(bool)`, and `setLevelTap(...)`. It does **not** declare a public `reset()` method. Telemetry is sequence-based: the caller supplies the last sequence it has consumed. The capture must be complex float at a supported rate (at least 6.5 Msps), with the 6 MHz ATSC channel centred at 0 Hz. The API does not accept a centre-frequency value; frequency translation/channel selection must therefore happen before `feed()` when the capture is not already centred.
+The actual header also provides `telemetry(AtscTelemetry& out, uint64_t lastSeq)`, `detectLevel()`, `rateOk()`, `flush()`, `setBlocking(bool)`, and `setLevelTap(...)`. It also declares a public `reset()` method. Telemetry is sequence-based: the caller supplies the last sequence it has consumed. The capture must be complex float at a supported rate (at least 6.5 Msps), with the 6 MHz ATSC channel centred at 0 Hz. The API does not accept a centre-frequency value; frequency translation/channel selection must therefore happen before `feed()` when the capture is not already centred.
 
 The telemetry structure includes pilot/segment/field lock, TS flow, carrier offset, SNR, field count, RS clean/corrected/failed counts, field-sync misses, lock losses, decoder load, dropped fields and dropped packets. These are appropriate receiver-level feedback signals; sample-domain prediction correlation is not a substitute.
 
