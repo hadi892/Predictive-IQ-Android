@@ -14,8 +14,13 @@ The extension must identify the format: `.cs8`, `.iq8`, `.s8` for CS8; `.cf32`, 
 - Reads input incrementally in bounded blocks; it does not load the complete capture into memory.
 - Uses a causal complex NLMS predictor.
 - Evaluates each block using normalized mean-square error, real-vector correlation, finite-value checks, and output/source power ratio.
+- Computes streaming capture diagnostics: I/Q DC offsets, RMS level, peak level, Q-to-I power ratio, I/Q correlation, and near-full-scale sample count. These are signal-health indicators, not proof of a valid RF channel or modulation lock.
 - A block is written from the predictor only when it passes the configured gate. Otherwise, the original block is written unchanged.
 - The selected source document is read-only. Prediction output is saved separately under the app's private `files/predicted-iq` directory as CF32_LE.
+
+## Capture diagnostics and metadata
+
+The app reports basic statistics while reading the capture. They can help identify DC offset, severe I/Q imbalance, clipping, or unusually low signal level. A raw headerless capture still requires externally known sample rate, center frequency, occupied bandwidth, and modulation standard before a standards-compliant receiver can be configured. No automatic frequency or broadcast identification is claimed.
 
 ## Important limits
 
