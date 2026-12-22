@@ -85,7 +85,7 @@ if "libusb_bulk_transfer(" not in stub_source:
 
 # Other libusb entry points referenced by desktop-only USB radio drivers.
 # Android file playback does not use physical USB devices; fail these cleanly.
-extra_needle = "#endif\\nKEEP long swr_alloc_set_opts2"
+extra_needle = "#endif\nKEEP long swr_alloc_set_opts2"
 extra_replacement = """KEEP int libusb_get_configuration(struct libusb_device_handle *dev,
                                   int *config) {
     (void)dev; (void)config; return -12;
