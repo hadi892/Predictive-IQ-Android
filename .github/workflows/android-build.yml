@@ -68,6 +68,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - name: Keep host headers behind the Android NDK sysroot
+        run: python3 scripts/patch_onair_android_headers.py
       - name: Build OnAir native receiver for ARM64
         env:
           ONAIR_SRC: ${{ github.workspace }}/.onair-src
