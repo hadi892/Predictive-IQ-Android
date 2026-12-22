@@ -11,7 +11,7 @@ header_root.mkdir(parents=True, exist_ok=True)
 # compiler's include search path: that directory contains glibc headers.
 header_names = (
     "libavcodec", "libavformat", "libavutil", "libswscale", "libswresample",
-    "libavdevice", "libhackrf", "libusb-1.0",
+    "libhackrf", "libusb-1.0",
 )
 roots = (Path("/usr/include"), Path("/usr/include/x86_64-linux-gnu"))
 for name in header_names:
