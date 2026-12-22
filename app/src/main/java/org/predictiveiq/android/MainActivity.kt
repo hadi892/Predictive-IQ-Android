@@ -100,13 +100,19 @@ class MainActivity : Activity() {
                                 var p = 0
                                 while (bb.remaining() >= 4) source[p++] = bb.float
                                 val predicted = predictor.trainAndPredict(source)
+                                var blockError = 0.0
                                 var j = 0
                                 while (j < source.size) {
                                     val di = source[j] - predicted[j]
                                     val dq = source[j + 1] - predicted[j + 1]
-                                    squaredError += di * di + dq * dq
+                                    val e = di * di + dq * dq
+                                    squaredError += e
+                                    blockError += e
                                     j += 2
                                 }
+                                val blockMse = blockError / (source.size.toDouble().coerceAtLeast(2.0))
+                                val feedbackQuality = (1.0 / (1.0 + kotlin.math.sqrt(blockMse))).toFloat()
+                                predictor.setFeedback(feedbackQuality)
                                 val out = ByteBuffer.allocate(predicted.size * 4).order(ByteOrder.LITTLE_ENDIAN)
                                 predicted.forEach { out.putFloat(it) }
                                 output.write(out.array())
