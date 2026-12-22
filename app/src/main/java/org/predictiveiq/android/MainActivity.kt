@@ -2,58 +2,134 @@ package org.predictiveiq.android
 
 import android.app.Activity
 import android.content.Intent
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.VideoView
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
-    private val running = AtomicBoolean(false)
-    private var sourceUri: Uri? = null
+    private val processing = AtomicBoolean(false)
+    private var selectedUri: Uri? = null
     private lateinit var status: TextView
-    private lateinit var startButton: Button
+    private lateinit var videoView: VideoView
+    private lateinit var playButton: Button
+    private lateinit var pauseButton: Button
     private lateinit var stopButton: Button
+    private var mediaReady = false
 
-    companion object { private const val PICK_IQ = 4102 }
+    companion object {
+        private const val PICK_FILE = 4102
+        private val mediaExtensions = setOf(
+            "mp4", "m4v", "3gp", "webm", "mkv", "mp3", "m4a",
+            "aac", "wav", "ogg", "flac", "ts", "mpeg", "mpg"
+        )
+        private val iqExtensions = setOf("iq", "cf32", "cf32le", "cfile", "complex")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply { textSize = 16f; text = "Select a CF32_LE I/Q file to begin." }
+
+        status = TextView(this).apply {
+            textSize = 16f
+            text = "یک فایل انتخاب کنید؛ پردازش سازگار به‌صورت خودکار آغاز می‌شود."
+            setPadding(0, 16, 0, 16)
+        }
+
         val chooseButton = Button(this).apply {
-            text = "Select I/Q file"
+            text = "انتخاب فایل"
             setOnClickListener {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                 }
-                startActivityForResult(intent, PICK_IQ)
+                startActivityForResult(intent, PICK_FILE)
             }
         }
-        startButton = Button(this).apply {
-            text = "Start prediction loop"
-            setOnClickListener { startLoop() }
+
+        videoView = VideoView(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (240 * resources.displayMetrics.density).toInt()
+            )
+            setOnPreparedListener {
+                mediaReady = true
+                setControlsEnabled(true)
+                status.text = "رسانه آمادهٔ پخش است."
+            }
+            setOnCompletionListener {
+                status.text = "پخش به پایان رسید."
+            }
+            setOnErrorListener { _, what, extra ->
+                mediaReady = false
+                setControlsEnabled(false)
+                status.text = "این قالب رسانه در پخش‌کنندهٔ دستگاه پشتیبانی نشد (کد $what/$extra)."
+                true
+            }
+        }
+
+        playButton = Button(this).apply {
+            text = "Play"
+            isEnabled = false
+            setOnClickListener {
+                if (mediaReady) {
+                    videoView.start()
+                    status.text = "در حال پخش..."
+                }
+            }
+        }
+        pauseButton = Button(this).apply {
+            text = "Pause"
+            isEnabled = false
+            setOnClickListener {
+                if (mediaReady && videoView.isPlaying) {
+                    videoView.pause()
+                    status.text = "پخش مکث شد."
+                }
+            }
         }
         stopButton = Button(this).apply {
             text = "Stop"
             isEnabled = false
-            setOnClickListener { running.set(false); status.text = "Stopping..." }
+            setOnClickListener {
+                if (mediaReady) {
+                    videoView.pause()
+                    videoView.seekTo(0)
+                    status.text = "پخش متوقف و به ابتدای فایل برگشت."
+                }
+            }
         }
+
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(playButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(pauseButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(stopButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
             addView(chooseButton)
-            addView(startButton)
-            addView(stopButton)
             addView(status)
+            addView(videoView)
+            addView(controls)
         }
         setContentView(ScrollView(this).apply { addView(content) })
     }
@@ -61,88 +137,164 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated API retained for broad device compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == PICK_IQ && resultCode == RESULT_OK) {
-            sourceUri = data?.data
-            status.text = if (sourceUri != null) "I/Q file selected. Ready." else "No file selected."
+        if (requestCode != PICK_FILE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        selectedUri = uri
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) {
+            // Some document providers do not offer persistable permissions.
+        }
+        val name = queryDisplayName(uri) ?: "selected_file"
+        handleSelectedFile(uri, name, contentResolver.getType(uri))
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) return cursor.getString(index)
+            }
+        }
+        return uri.lastPathSegment
+    }
+
+    private fun handleSelectedFile(uri: Uri, name: String, mime: String?) {
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val isMedia = mime?.startsWith("audio/") == true ||
+            mime?.startsWith("video/") == true ||
+            extension in mediaExtensions
+
+        if (isMedia) {
+            if (processing.get()) {
+                status.text = "پردازش فایل قبلی هنوز تمام نشده است."
+                return
+            }
+            mediaReady = false
+            setControlsEnabled(false)
+            videoView.setVideoURI(uri)
+            status.text = "فایل رسانه شناسایی شد؛ پس از آماده‌شدن، با Play پخش کنید."
+            return
+        }
+
+        if (processing.compareAndSet(false, true)) {
+            mediaReady = false
+            setControlsEnabled(false)
+            videoView.stopPlayback()
+            status.text = "فایل انتخاب شد؛ بررسی داده و پردازش خودکار I/Q آغاز شد..."
+            executor.execute { processIqFile(uri, name, extension) }
+        } else {
+            status.text = "پردازش فایل قبلی هنوز تمام نشده است."
         }
     }
 
-    private fun startLoop() {
-        val uri = sourceUri
-        if (uri == null) { status.text = "Select an I/Q file first."; return }
-        if (!running.compareAndSet(false, true)) return
-        startButton.isEnabled = false
-        stopButton.isEnabled = true
-        status.text = "Reading source and predicting blocks..."
-        executor.execute {
-            var samples = 0L
-            var blocks = 0L
-            var squaredError = 0.0
-            val predictor = IqPredictor()
-            try {
-                val outputName = "predicted_iq_${System.currentTimeMillis()}.cf32"
-                val outFile = java.io.File(cacheDir, outputName)
-                contentResolver.openInputStream(uri)?.use { raw ->
-                    BufferedInputStream(raw).use { input ->
-                        BufferedOutputStream(outFile.outputStream()).use { output ->
-                            val bytes = ByteArray(8192)
-                            while (running.get()) {
-                                var count = 0
-                                while (count < bytes.size) {
-                                    val got = input.read(bytes, count, bytes.size - count)
-                                    if (got < 0) break
-                                    count += got
+    private fun processIqFile(uri: Uri, name: String, extension: String) {
+        var blocks = 0L
+        var samples = 0L
+        var squaredError = 0.0
+        val predictor = IqPredictor()
+        var outputFile: File? = null
+        try {
+            val fileSize = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            if (fileSize >= 0 && fileSize % 8L != 0L) {
+                throw IllegalArgumentException(
+                    "محتوای فایل با CF32_LE سازگار نیست: اندازه باید مضربی از ۸ بایت باشد."
+                )
+            }
+            if (extension in iqExtensions || extension.isEmpty() || (fileSize >= 0 && fileSize % 8L == 0L)) {
+                // CF32_LE is detected from its byte layout, not from its filename suffix.
+            }
+
+            val outputDir = File(filesDir, "predicted-iq").apply { mkdirs() }
+            outputFile = File(outputDir, "predicted_iq_${System.currentTimeMillis()}.cf32")
+
+            val raw = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("امکان خواندن فایل انتخاب‌شده وجود ندارد.")
+            raw.use { input ->
+                BufferedInputStream(input).use { buffered ->
+                    BufferedOutputStream(outputFile.outputStream()).use { output ->
+                        val bytes = ByteArray(8192)
+                        while (true) {
+                            var count = 0
+                            while (count < bytes.size) {
+                                val got = buffered.read(bytes, count, bytes.size - count)
+                                if (got < 0) break
+                                if (got == 0) continue
+                                count += got
+                            }
+                            if (count == 0) break
+                            if (count % 8 != 0) {
+                                throw IllegalArgumentException("بخش پایانی فایل، نمونهٔ کامل I/Q ندارد.")
+                            }
+
+                            val bb = ByteBuffer.wrap(bytes, 0, count).order(ByteOrder.LITTLE_ENDIAN)
+                            val source = FloatArray(count / 4)
+                            var index = 0
+                            while (bb.remaining() >= 4) {
+                                val value = bb.float
+                                if (!value.isFinite()) {
+                                    throw IllegalArgumentException("دادهٔ فایل شامل مقدار غیرمعتبر است؛ CF32_LE تأیید نشد.")
                                 }
-                                if (count < 8) break
-                                val usable = count - (count % 8)
-                                val bb = ByteBuffer.wrap(bytes, 0, usable).order(ByteOrder.LITTLE_ENDIAN)
-                                val source = FloatArray(usable / 4)
-                                var p = 0
-                                while (bb.remaining() >= 4) source[p++] = bb.float
-                                val predicted = predictor.trainAndPredict(source)
-                                var blockError = 0.0
-                                var j = 0
-                                while (j < source.size) {
-                                    val di = source[j] - predicted[j]
-                                    val dq = source[j + 1] - predicted[j + 1]
-                                    val e = di * di + dq * dq
-                                    squaredError += e
-                                    blockError += e
-                                    j += 2
-                                }
-                                val blockMse = blockError / (source.size.toDouble().coerceAtLeast(2.0))
-                                val feedbackQuality = (1.0 / (1.0 + kotlin.math.sqrt(blockMse))).toFloat()
-                                predictor.setFeedback(feedbackQuality)
-                                val out = ByteBuffer.allocate(predicted.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                                predicted.forEach { out.putFloat(it) }
-                                output.write(out.array())
-                                samples += source.size / 2
-                                blocks++
-                                if (blocks % 20L == 0L) {
-                                    val avg = squaredError / (2.0 * samples.coerceAtLeast(1))
-                                    runOnUiThread {
-                                        status.text = "Running\nBlocks: $blocks\nComplex samples: $samples\nPrediction MSE: ${"%.6g".format(avg)}\nOutput: app cache/$outputName"
-                                    }
+                                source[index++] = value
+                            }
+
+                            val predicted = predictor.trainAndPredict(source)
+                            var blockError = 0.0
+                            var i = 0
+                            while (i < source.size) {
+                                val di = source[i] - predicted[i]
+                                val dq = source[i + 1] - predicted[i + 1]
+                                val error = di * di + dq * dq
+                                blockError += error
+                                squaredError += error
+                                i += 2
+                            }
+                            val blockMse = blockError / source.size.coerceAtLeast(2).toDouble()
+                            predictor.setFeedback((1.0 / (1.0 + sqrt(blockMse))).toFloat())
+
+                            val out = ByteBuffer.allocate(predicted.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+                            predicted.forEach { out.putFloat(it) }
+                            output.write(out.array())
+
+                            samples += source.size / 2
+                            blocks++
+                            if (blocks % 20L == 0L) {
+                                val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
+                                runOnUiThread {
+                                    status.text = "پردازش خودکار در حال انجام است\nفایل: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}"
                                 }
                             }
                         }
                     }
-                } ?: throw IllegalStateException("Cannot open selected file")
-                runOnUiThread {
-                    status.text = if (running.get()) "Source ended. Blocks: $blocks" else "Stopped. Blocks: $blocks"
                 }
-            } catch (t: Throwable) {
-                runOnUiThread { status.text = "Error: ${t.message}" }
-            } finally {
-                running.set(false)
-                runOnUiThread { startButton.isEnabled = true; stopButton.isEnabled = false }
             }
+
+            if (blocks == 0L) throw IllegalArgumentException("فایل خالی است یا نمونهٔ کامل I/Q ندارد.")
+            val finalOutput = outputFile
+            val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
+            runOnUiThread {
+                status.text = "پردازش خودکار تمام شد.\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nاین خروجی I/Q است، نه فایل صوتی/تصویری؛ برای پخش آن باید زنجیرهٔ دمودولاسیون و رمزگشایی DVB تکمیل شود."
+            }
+        } catch (t: Throwable) {
+            outputFile?.delete()
+            runOnUiThread { status.text = "پردازش انجام نشد: ${t.message}" }
+        } finally {
+            processing.set(false)
         }
     }
 
+    private fun setControlsEnabled(enabled: Boolean) {
+        playButton.isEnabled = enabled
+        pauseButton.isEnabled = enabled
+        stopButton.isEnabled = enabled
+    }
+
     override fun onDestroy() {
-        running.set(false)
+        processing.set(false)
         executor.shutdownNow()
+        videoView.stopPlayback()
         super.onDestroy()
     }
 }
