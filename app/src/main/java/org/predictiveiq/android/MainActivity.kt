@@ -198,6 +198,7 @@ class MainActivity : Activity() {
         var acceptedBlocks = 0L
         var rejectedBlocks = 0L
         val predictor = IqPredictor()
+        val diagnostics = IqSignalDiagnostics()
         var outputFile: File? = null
         try {
             val isCs8 = extension in cs8Extensions
@@ -253,6 +254,7 @@ class MainActivity : Activity() {
                                 values
                             }
 
+                            diagnostics.add(source, isCs8)
                             val predicted = predictor.trainAndPredict(source)
                             val validation = IqQualityValidator.evaluate(source, predicted)
                             val selectedOutput = if (validation.accepted) predicted else source
@@ -278,8 +280,9 @@ class MainActivity : Activity() {
                             blocks++
                             if (blocks % 20L == 0L) {
                                 val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
+                                val d = diagnostics.report()
                                 runOnUiThread {
-                                    status.text = "پردازش خودکار در حال انجام است\nفایل: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nبلوک پذیرفته‌شده: $acceptedBlocks\nبلوک ردشده: $rejectedBlocks"
+                                    status.text = "پردازش خودکار در حال انجام است\nفایل: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nبلوک پذیرفته‌شده: $acceptedBlocks\nبلوک ردشده: $rejectedBlocks\n\n" + formatDiagnostics(d)
                                 }
                             }
                         }
@@ -290,8 +293,9 @@ class MainActivity : Activity() {
             if (blocks == 0L) throw IllegalArgumentException("فایل خالی است یا نمونهٔ کامل I/Q ندارد.")
             val finalOutput = outputFile
             val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
+            val diagnosticReport = diagnostics.report()
             runOnUiThread {
-                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nخروجی CF32_LE اعتبارسنجی‌شده است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. دمودولاسیون و رمزگشایی ATSC/DVB هنوز در این نسخه پیاده‌سازی نشده است."
+                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nخروجی CF32_LE اعتبارسنجی‌شده است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. " + formatDiagnostics(diagnosticReport) + "\n\nخروجی CF32_LE است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. این گزارش جایگزین دمودولاسیون نیست؛ رمزگشایی ATSC/DVB هنوز پیاده‌سازی نشده است."
             }
         } catch (t: Throwable) {
             outputFile?.delete()
@@ -299,6 +303,18 @@ class MainActivity : Activity() {
         } finally {
             processing.set(false)
         }
+    }
+
+
+    private fun formatDiagnostics(d: IqSignalDiagnostics.Report): String {
+        return "گزارش سیگنال I/Q\\n" +
+            "DC مؤلفه I: ${"%.5f".format(Locale.US, d.dcI)}\\n" +
+            "DC مؤلفه Q: ${"%.5f".format(Locale.US, d.dcQ)}\\n" +
+            "RMS: ${"%.5f".format(Locale.US, d.rms)}\\n" +
+            "Peak: ${"%.5f".format(Locale.US, d.peak)}\\n" +
+            "نسبت توان Q/I: ${"%.4f".format(Locale.US, d.iqPowerRatio)}\\n" +
+            "همبستگی I/Q: ${"%.4f".format(Locale.US, d.iqCorrelation)}\\n" +
+            "نمونه‌های نزدیک اشباع: ${d.clippedSamples}"
     }
 
     private fun setControlsEnabled(enabled: Boolean) {
