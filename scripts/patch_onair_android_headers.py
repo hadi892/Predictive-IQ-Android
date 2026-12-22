@@ -82,3 +82,27 @@ if "libusb_bulk_transfer(" not in stub_source:
     if needle not in stub_source:
         raise SystemExit("Expected libusb stub insertion point not found; refusing to patch unknown upstream source.")
     stubs.write_text(stub_source.replace(needle, replacement, 1))
+
+# Other libusb entry points referenced by desktop-only USB radio drivers.
+# Android file playback does not use physical USB devices; fail these cleanly.
+extra_needle = "#endif\\nKEEP long swr_alloc_set_opts2"
+extra_replacement = """KEEP int libusb_get_configuration(struct libusb_device_handle *dev,
+                                  int *config) {
+    (void)dev; (void)config; return -12;
+}
+KEEP int libusb_set_configuration(struct libusb_device_handle *dev,
+                                  int config) {
+    (void)dev; (void)config; return -12;
+}
+KEEP int libusb_get_port_numbers(struct libusb_device *dev,
+                                 unsigned char *port_numbers, int port_numbers_len) {
+    (void)dev; (void)port_numbers; (void)port_numbers_len; return -12;
+}
+#endif
+KEEP long swr_alloc_set_opts2"""
+if "libusb_get_configuration(" not in stub_source:
+    if extra_needle not in stub_source:
+        raise SystemExit("Expected libusb stub tail not found; refusing to patch unknown source.")
+    stub_source = stub_source.replace(extra_needle, extra_replacement, 1)
+    stubs.write_text(stub_source)
+
