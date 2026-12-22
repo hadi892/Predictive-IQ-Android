@@ -39,7 +39,8 @@ class MainActivity : Activity() {
             "mp4", "m4v", "3gp", "webm", "mkv", "mp3", "m4a",
             "aac", "wav", "ogg", "flac", "ts", "mpeg", "mpg"
         )
-        private val iqExtensions = setOf("iq", "cf32", "cf32le", "cfile", "complex")
+        private val cf32Extensions = setOf("iq", "cf32", "cf32le", "cfile", "complex")
+        private val cs8Extensions = setOf("cs8", "iq8", "s8")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -199,14 +200,18 @@ class MainActivity : Activity() {
         val predictor = IqPredictor()
         var outputFile: File? = null
         try {
-            val fileSize = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-            if (fileSize >= 0 && fileSize % 8L != 0L) {
-                throw IllegalArgumentException(
-                    "محتوای فایل با CF32_LE سازگار نیست: اندازه باید مضربی از ۸ بایت باشد."
-                )
+            val isCs8 = extension in cs8Extensions
+            val isCf32 = extension in cf32Extensions
+            if (!isCs8 && !isCf32) {
+                throw IllegalArgumentException("فرمت فایل مشخص نیست. فایل باید پسوند .cs8 یا .cf32/.cfile داشته باشد.")
             }
-            if (extension in iqExtensions || extension.isEmpty() || (fileSize >= 0 && fileSize % 8L == 0L)) {
-                // CF32_LE is detected from its byte layout, not from its filename suffix.
+            val fileSize = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            val bytesPerComplexSample = if (isCs8) 2L else 8L
+            if (fileSize >= 0 && fileSize % bytesPerComplexSample != 0L) {
+                throw IllegalArgumentException(
+                    if (isCs8) "فایل CS8 باید شامل جفت‌بایت‌های I و Q باشد."
+                    else "فایل CF32_LE باید مضربی از ۸ بایت باشد."
+                )
             }
 
             val outputDir = File(filesDir, "predicted-iq").apply { mkdirs() }
@@ -227,19 +232,25 @@ class MainActivity : Activity() {
                                 count += got
                             }
                             if (count == 0) break
-                            if (count % 8 != 0) {
+                            if (count % bytesPerComplexSample.toInt() != 0) {
                                 throw IllegalArgumentException("بخش پایانی فایل، نمونهٔ کامل I/Q ندارد.")
                             }
 
-                            val bb = ByteBuffer.wrap(bytes, 0, count).order(ByteOrder.LITTLE_ENDIAN)
-                            val source = FloatArray(count / 4)
-                            var index = 0
-                            while (bb.remaining() >= 4) {
-                                val value = bb.float
-                                if (!value.isFinite()) {
-                                    throw IllegalArgumentException("دادهٔ فایل شامل مقدار غیرمعتبر است؛ CF32_LE تأیید نشد.")
+                            val source = if (isCs8) {
+                                // CS8: signed int8 I,Q pairs; normalize to approximately [-1, 1).
+                                FloatArray(count) { bytes[it].toInt().toFloat() / 128f }
+                            } else {
+                                val bb = ByteBuffer.wrap(bytes, 0, count).order(ByteOrder.LITTLE_ENDIAN)
+                                val values = FloatArray(count / 4)
+                                var index = 0
+                                while (bb.remaining() >= 4) {
+                                    val value = bb.float
+                                    if (!value.isFinite()) {
+                                        throw IllegalArgumentException("دادهٔ فایل شامل مقدار غیرمعتبر است؛ CF32_LE تأیید نشد.")
+                                    }
+                                    values[index++] = value
                                 }
-                                source[index++] = value
+                                values
                             }
 
                             val predicted = predictor.trainAndPredict(source)
@@ -280,7 +291,7 @@ class MainActivity : Activity() {
             val finalOutput = outputFile
             val averageMse = squaredError / (2.0 * samples.coerceAtLeast(1))
             runOnUiThread {
-                status.text = "پردازش خودکار تمام شد.\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nخروجی CF32_LE اعتبارسنجی‌شده است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. دمودولاسیون و رمزگشایی ATSC/DVB هنوز در این نسخه پیاده‌سازی نشده است."
+                status.text = "پردازش خودکار تمام شد.\nفرمت ورودی: ${if (isCs8) "CS8 (signed int8 I/Q)" else "CF32_LE (float32 I/Q)"}\nفایل ورودی: $name\nبلوک‌ها: $blocks\nنمونه‌های مختلط: $samples\nخطای میانگین: ${"%.6g".format(Locale.US, averageMse)}\nخروجی پیش‌بینی: ${finalOutput?.absolutePath}\n\nخروجی CF32_LE اعتبارسنجی‌شده است. بلوک‌های ناموفق با دادهٔ اصلی جایگزین شده‌اند؛ فایل ورودی هرگز تغییر یا حذف نمی‌شود. دمودولاسیون و رمزگشایی ATSC/DVB هنوز در این نسخه پیاده‌سازی نشده است."
             }
         } catch (t: Throwable) {
             outputFile?.delete()
