@@ -81,3 +81,13 @@ The next permissible gate is a **read-only access check** for the DIAG HAL from 
 - **HAL found and app authorized:** this proves only that a DIAG transport is reachable; it does not prove that the modem can deliver I/Q. A separate safety-reviewed feasibility decision would still be required before any RF command.
 
 No device-side test has been performed as part of this audit.
+
+
+### Device-tree SELinux rules checked
+
+The SM6375 common device tree's public `sepolicy/vendor/hwservice_contexts` maps Samsung radio and other Samsung HALs, but contains no explicit `vendor.qti.diaghal::Idiag` mapping. Its `system_app.te` grants selected HAL calls (audio, power, vibrator, sensors, Wi-Fi supplicant), but contains no explicit DIAG-HAL client rule. The same public device policy tree contains no `qtidiagservices_app` domain definition in the inspected paths.
+
+- [Device hwservice_contexts](https://github.com/gta9p/android_device_samsung_sm6375-common/blob/lineage-20/sepolicy/vendor/hwservice_contexts)
+- [Device system_app.te](https://github.com/gta9p/android_device_samsung_sm6375-common/blob/lineage-20/sepolicy/vendor/system_app.te)
+
+This is additional evidence that a normal third-party app has no documented DIAG-HAL permission in the public device-tree policy. It is not proof that the compiled Samsung stock vendor policy lacks every corresponding rule; the public source tree may omit proprietary policy fragments.
