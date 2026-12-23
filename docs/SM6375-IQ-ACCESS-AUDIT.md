@@ -91,3 +91,29 @@ The SM6375 common device tree's public `sepolicy/vendor/hwservice_contexts` maps
 - [Device system_app.te](https://github.com/gta9p/android_device_samsung_sm6375-common/blob/lineage-20/sepolicy/vendor/system_app.te)
 
 This is additional evidence that a normal third-party app has no documented DIAG-HAL permission in the public device-tree policy. It is not proof that the compiled Samsung stock vendor policy lacks every corresponding rule; the public source tree may omit proprietary policy fragments.
+
+
+### Follow-up: exact DIAG-HAL registration and factory privilege path
+
+A closer read of the GTA9P common-vendor tree confirms that the DIAG HIDL interface is declared in VINTF as `vendor.qti.diaghal@1.0::Idiag/default` over `hwbinder`:
+
+- [DIAG-HAL VINTF manifest](https://github.com/bthavanish/android_vendor_samsung_gta9p-common/blob/lineage-23.2/proprietary/vendor/etc/vintf/manifest/vendor.qti.diag.hal.service.xml)
+
+The init file starts `/vendor/bin/diag-router` as `system:system`, under the HAL class:
+
+- [vendor.qti.diag.rc](https://github.com/bthavanish/android_vendor_samsung_gta9p-common/blob/lineage-23.2/proprietary/vendor/etc/init/vendor.qti.diag.rc)
+
+The same vendor tree's factory service runs with the dedicated `vendor_qti_diag` group and `factory_services` SELinux domain; its FFBM Wi-Fi test daemon also receives `vendor_qti_diag` group membership:
+
+- [factorybsp_service_qcom.rc](https://github.com/bthavanish/android_vendor_samsung_gta9p-common/blob/lineage-23.2/proprietary/vendor/etc/init/factorybsp_service_qcom.rc)
+
+This supports a more precise conclusion: a Qualcomm DIAG HAL is part of the vendor design, but the exposed route is a privileged system/factory diagnostic path, not a documented third-party Android application API. The public GTA9P source does not include an ordinary-app permission grant for it. The exact compiled stock Samsung SELinux policy is not public in the inspected source, so runtime availability to an ordinary app remains unverified.
+
+A related Lenovo/Qualcomm-derived Android source records the QTI diagnostic app's lookup of `vendor.qti.diaghal.Idiag/default` being denied under its SELinux policy. This is corroborating evidence that the HIDL service name alone does not grant app access; it is not proof of the Samsung stock policy:
+- [SELinux denial record](https://github.com/KadirJeager/googlebook-os-t870/blob/bd7465706c6af9fbaeeaf20f9a8d8338ef17f2cc/selinux/kabul.txt)
+
+## Revised next gate
+
+No RF/FTM commands or modem tuning are justified at this point. The remaining software-only question is narrow: whether Samsung's stock build includes a pre-authorized privileged QTI diagnostic client/service that can access the DIAG HAL. The public source manifests found the HAL library, VINTF declaration, router, and factory group, but did not find the QTI diagnostic client app or an ordinary-app grant.
+
+If the retail firmware does not already authorize such a client, creating an ordinary APK cannot grant itself access to the privileged HIDL service. Under the user's no-root/no-bootloader/no-firmware-change constraints, that would close this software-only DIAG route. This is a source-based decision gate; it does not require the user to repeatedly capture or inspect RF.
